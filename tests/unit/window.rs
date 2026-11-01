@@ -9,7 +9,9 @@
 
 use super::*;
 use std::fs::File;
-static LID_INHIBIT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Serialises every test that counts or looks up live logind inhibitors.
+/// Without it they see each other's locks and the counts drift.
+static INHIBITOR_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// A stand-in inhibit fd that doesn't touch D-Bus/logind at all.
 /// Lets us test `update()` state transitions for an "already active"
@@ -574,25 +576,29 @@ fn failed_lid_request_stays_off_and_successful_retry_clears_error() {
     assert!(app.lid_inhibit_error.is_none());
 }
 
+/// Every row logind is currently holding: `(what, who, why, mode, uid, pid)`.
+fn inhibitors() -> Vec<(String, String, String, String, u32, u32)> {
+    let conn = Connection::system().expect("system bus");
+    conn.call_method(
+        Some("org.freedesktop.login1"),
+        "/org/freedesktop/login1",
+        Some("org.freedesktop.login1.Manager"),
+        "ListInhibitors",
+        &(),
+    )
+    .expect("ListInhibitors")
+    .body()
+    .deserialize()
+    .expect("inhibitor rows")
+}
+
 #[test]
 #[ignore = "requires org.freedesktop.login1 on the system bus"]
 fn lid_inhibitor_is_registered_and_released_on_drop() {
     // Declared before the guard is taken: an item after a statement reads as
     // though it runs there, when it is really hoisted to the whole scope.
     fn registered() -> bool {
-        let conn = Connection::system().expect("system bus");
-        let reply = conn
-            .call_method(
-                Some("org.freedesktop.login1"),
-                "/org/freedesktop/login1",
-                Some("org.freedesktop.login1.Manager"),
-                "ListInhibitors",
-                &(),
-            )
-            .expect("ListInhibitors");
-        let rows: Vec<(String, String, String, String, u32, u32)> =
-            reply.body().deserialize().expect("inhibitor rows");
-        rows.iter().any(|(what, who, why, mode, _, pid)| {
+        inhibitors().iter().any(|(what, who, why, mode, _, pid)| {
             what.split(':').any(|part| part == "handle-lid-switch")
                 && what.split(':').any(|part| part == "sleep")
                 && who == "Caffeine Applet"
@@ -602,7 +608,7 @@ fn lid_inhibitor_is_registered_and_released_on_drop() {
         })
     }
 
-    let _guard = LID_INHIBIT_TEST_LOCK.lock().unwrap();
+    let _guard = INHIBITOR_TEST_LOCK.lock().unwrap();
     let fd = acquire_lid_inhibit().expect("acquire lid inhibitor");
     assert!(registered(), "must hold both sleep and lid-handling locks");
     drop(fd);
@@ -724,7 +730,7 @@ fn invalid_config_reload_keeps_last_good_values_and_running_timer() {
 #[test]
 #[ignore = "requires org.freedesktop.login1 on the system bus"]
 fn feature_opt_in_never_auto_activates_and_opt_out_releases_the_inhibitor() {
-    let _guard = LID_INHIBIT_TEST_LOCK.lock().unwrap();
+    let _guard = INHIBITOR_TEST_LOCK.lock().unwrap();
     let test = crate::config::tests::TestConfig::new();
     let mut settings = Settings {
         dangerous_enable_closed_lid_control: true,

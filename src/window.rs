@@ -19,6 +19,15 @@ const ID: &str = "com.github.codevardhan.caffeine-applet";
 const ON: &str = "com.github.codevardhan.caffeine-applet.On";
 const OFF: &str = "com.github.codevardhan.caffeine-applet.Off";
 
+/// The `who`/`why` an inhibitor is registered under.
+///
+/// Not user-facing text and **not translatable**: these are how a process finds
+/// its own locks in `ListInhibitors`, so two instances running under different
+/// locales would stop recognising each other's.
+const INHIBITOR_WHO: &str = "Caffeine Applet";
+const SESSION_WHY: &str = "Caffeine session active";
+const LID_WHY: &str = "Keep awake with lid closed";
+
 /// How long a caffeine session should stay active for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaffeineDuration {
@@ -99,12 +108,7 @@ fn acquire_inhibit() -> Result<OwnedFd, Box<dyn std::error::Error>> {
             "/org/freedesktop/login1",
             Some("org.freedesktop.login1.Manager"),
             "Inhibit",
-            &(
-                "idle:sleep",
-                "Caffeine Applet",
-                "Caffeine session active",
-                "block",
-            ),
+            &("idle:sleep", INHIBITOR_WHO, SESSION_WHY, "block"),
         )?
         .body()
         .deserialize()?;
@@ -121,12 +125,7 @@ fn acquire_lid_inhibit() -> Result<OwnedFd, Box<dyn std::error::Error>> {
             "/org/freedesktop/login1",
             Some("org.freedesktop.login1.Manager"),
             "Inhibit",
-            &(
-                "sleep:handle-lid-switch",
-                "Caffeine Applet",
-                "Keep awake with lid closed",
-                "block",
-            ),
+            &("sleep:handle-lid-switch", INHIBITOR_WHO, LID_WHY, "block"),
         )?
         .body()
         .deserialize()?;
@@ -192,7 +191,7 @@ fn acquire_screensaver_inhibit() -> Result<ScreenSaverInhibit, Box<dyn std::erro
             path,
             Some(SCREENSAVER_NAME),
             "Inhibit",
-            &("Caffeine Applet", "Caffeine session active"),
+            &(INHIBITOR_WHO, SESSION_WHY),
         ) {
             Ok(reply) => {
                 let cookie: u32 = reply.body().deserialize()?;
@@ -452,20 +451,33 @@ impl CaffeineApplet {
     ///     COSMIC. Optional: other desktops may not offer it and a logind-only
     ///     session is still worth having, so a failure degrades with a warning
     ///     rather than aborting.
-    fn enable(&mut self, choice: CaffeineDuration) -> bool {
-        if !self.is_active() {
-            match acquire_inhibit() {
-                Ok(fd) => {
-                    self.inhibit_fd = Some(fd);
-                    self.inhibit_error = None;
-                }
-                Err(err) => {
-                    eprintln!("Failed to acquire inhibit lock (is logind/elogind running?): {err}");
-                    self.inhibit_error = Some(fl!("error-start-session", error = err.to_string()));
-                    return false;
-                }
+    ///
+    /// Separate from `enable` because this early-out is what makes re-applying
+    /// a session we are already in free of any bus traffic.
+    fn acquire_if_needed(&mut self) -> bool {
+        if self.is_active() {
+            return true;
+        }
+        match acquire_inhibit() {
+            Ok(fd) => {
+                self.inhibit_fd = Some(fd);
+                self.inhibit_error = None;
             }
-            self.finish_screensaver_inhibit(acquire_screensaver_inhibit());
+            Err(err) => {
+                eprintln!("Failed to acquire inhibit lock (is logind/elogind running?): {err}");
+                self.inhibit_error = Some(fl!("error-start-session", error = err.to_string()));
+                return false;
+            }
+        }
+        self.finish_screensaver_inhibit(acquire_screensaver_inhibit());
+        true
+    }
+
+    /// Start (or re-aim) a session the user just asked for, so the deadline is
+    /// `now + duration`.
+    fn enable(&mut self, choice: CaffeineDuration) -> bool {
+        if !self.acquire_if_needed() {
+            return false;
         }
         self.active_choice = Some(choice);
         self.deadline = choice.duration().map(|d| Instant::now() + d);
