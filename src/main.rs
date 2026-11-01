@@ -1,5 +1,6 @@
 mod config;
 mod i18n;
+mod session;
 mod window;
 
 use crate::window::CaffeineApplet;

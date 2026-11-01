@@ -577,6 +577,9 @@ fn failed_lid_request_stays_off_and_successful_retry_clears_error() {
 }
 
 /// Every row logind is currently holding: `(what, who, why, mode, uid, pid)`.
+///
+/// Shared by every test that needs to see the kernel's view rather than our
+/// own, including the proof that two instances' inhibitors coexist.
 fn inhibitors() -> Vec<(String, String, String, String, u32, u32)> {
     let conn = Connection::system().expect("system bus");
     conn.call_method(
@@ -818,4 +821,473 @@ fn left_click_loads_configured_default_and_next_click_ends_session() {
     assert!(app.inhibit_fd.is_none());
     assert!(app.screensaver_inhibit.is_none());
     assert!(app.deadline.is_none());
+}
+
+//  Cross-instance sync ─
+//
+//  cosmic-panel runs one applet process per output, so "the session" is really
+//  N processes agreeing on one declarative state. These tests cover the half of
+//  that which needs no bus: reconciling local inhibitors to an incoming state.
+//
+//  `dummy_fd()` makes `is_active()` true, so the acquire path short-circuits and
+//  reconcile never reaches logind.
+
+/// An applet that already holds a session, wired to its own handle on `test`'s
+/// state root. `adopted` is set because the startup-adoption question is
+/// answered separately, by `should_adopt`.
+fn synced(test: &crate::session::tests::TestState) -> CaffeineApplet {
+    CaffeineApplet {
+        state: Some(test.peer()),
+        adopted: true,
+        inhibit_fd: Some(dummy_fd()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn reconcile_off_clears_the_session() {
+    let mut app = CaffeineApplet {
+        inhibit_fd: Some(dummy_fd()),
+        screensaver_inhibit: None,
+        active_choice: Some(CaffeineDuration::Minutes(30)),
+        deadline: Some(Instant::now() + Duration::from_mins(30)),
+        ..Default::default()
+    };
+
+    app.reconcile_session(SharedSession::Off);
+
+    assert!(app.inhibit_fd.is_none());
+    assert!(app.screensaver_inhibit.is_none());
+    assert!(app.active_choice.is_none());
+    assert!(app.deadline.is_none());
+}
+
+#[test]
+fn reconcile_indefinite_sets_choice_and_no_deadline() {
+    let mut app = CaffeineApplet {
+        inhibit_fd: Some(dummy_fd()),
+        ..Default::default()
+    };
+
+    app.reconcile_session(SharedSession::Indefinite);
+
+    assert_eq!(app.active_choice, Some(CaffeineDuration::Indefinite));
+    assert_eq!(app.deadline, None);
+    assert!(app.is_active());
+}
+
+/// The deadline crosses the process boundary as wall-clock seconds, because
+/// `Instant` has no epoch. Converting it back has to land on the same moment,
+/// not "now plus the duration".
+#[test]
+fn reconcile_timed_derives_deadline_from_wall_clock() {
+    let mut app = CaffeineApplet {
+        inhibit_fd: Some(dummy_fd()),
+        ..Default::default()
+    };
+    let before = Instant::now();
+
+    app.reconcile_session(SharedSession::Timed {
+        minutes: 15,
+        deadline_unix: crate::session::unix_now() + 900,
+    });
+
+    assert_eq!(app.active_choice, Some(CaffeineDuration::Minutes(15)));
+    let deadline = app.deadline.expect("a timed session must arm the timer");
+    assert!(
+        deadline >= before + Duration::from_secs(899),
+        "{deadline:?}"
+    );
+    assert!(
+        deadline <= Instant::now() + Duration::from_secs(901),
+        "{deadline:?}"
+    );
+}
+
+/// A deadline that has already passed is not a session, it is a leftover.
+/// Installing it and waiting for a `Tick` to clear it would leave the icon
+/// showing ON for up to a second, and forever if the timer never starts.
+#[test]
+fn reconcile_past_deadline_disables_instead_of_arming() {
+    let mut app = CaffeineApplet {
+        inhibit_fd: Some(dummy_fd()),
+        active_choice: Some(CaffeineDuration::Minutes(15)),
+        deadline: Some(Instant::now() + Duration::from_mins(15)),
+        ..Default::default()
+    };
+
+    app.reconcile_session(SharedSession::Timed {
+        minutes: 15,
+        deadline_unix: crate::session::unix_now() - 1,
+    });
+
+    assert!(!app.is_active());
+    assert!(app.deadline.is_none());
+    assert!(app.active_choice.is_none());
+}
+
+/// A hand-edited or clock-skewed file can hold anything. `Instant + Duration`
+/// panics on overflow, so the conversion has to be checked.
+#[test]
+fn reconcile_extreme_values_do_not_panic() {
+    for session in [
+        SharedSession::Timed {
+            minutes: u32::MAX,
+            deadline_unix: u64::MAX,
+        },
+        SharedSession::Timed {
+            minutes: 0,
+            deadline_unix: 0,
+        },
+        SharedSession::Timed {
+            minutes: u32::MAX,
+            deadline_unix: 1,
+        },
+    ] {
+        let mut app = CaffeineApplet {
+            inhibit_fd: Some(dummy_fd()),
+            ..Default::default()
+        };
+        app.reconcile_session(session);
+    }
+}
+
+/// The feedback loop this design can most easily grow: our own write comes back
+/// as a change event, and if it is reconciled the deadline is re-derived from a
+/// second-truncated value. A range assertion would pass while the countdown
+/// visibly jittered, so this asserts exact `Instant` equality.
+#[test]
+fn echo_of_our_own_write_leaves_the_deadline_bitwise_unchanged() {
+    let test = crate::session::tests::TestState::new();
+    let mut app = synced(&test);
+
+    dispatch(&mut app, Message::Enable(CaffeineDuration::Minutes(15)));
+    let deadline = app.deadline.expect("enable arms the timer");
+    let ours = app.last_written.expect("enable publishes the session");
+
+    dispatch(
+        &mut app,
+        Message::SharedUpdate(Ok(SharedState {
+            session: ours,
+            lid: false,
+        })),
+    );
+
+    assert_eq!(
+        app.deadline,
+        Some(deadline),
+        "our own echo moved the deadline"
+    );
+    assert_eq!(app.active_choice, Some(CaffeineDuration::Minutes(15)));
+}
+
+/// The two keys change independently, so a peer's lid change arrives carrying
+/// whatever session value is currently on disk - including the one we wrote
+/// ourselves. Suppressing the echo must not suppress the rest of the update.
+#[test]
+fn an_echoed_session_does_not_swallow_a_peers_lid_change() {
+    let mut app = CaffeineApplet {
+        settings: Settings {
+            dangerous_enable_closed_lid_control: true,
+            ..Settings::default()
+        },
+        adopted: true,
+        inhibit_fd: Some(dummy_fd()),
+        lid_inhibit_fd: Some(dummy_fd()),
+        active_choice: Some(CaffeineDuration::Indefinite),
+        last_written: Some(SharedSession::Indefinite),
+        ..Default::default()
+    };
+
+    dispatch(
+        &mut app,
+        Message::SharedUpdate(Ok(SharedState {
+            session: SharedSession::Indefinite,
+            lid: false,
+        })),
+    );
+
+    assert!(app.lid_inhibit_fd.is_none(), "the lid change was dropped");
+    assert!(app.is_active(), "the echoed session must be left alone");
+}
+
+#[test]
+fn reconcile_session_does_not_disturb_the_lid_inhibitor() {
+    let mut app = CaffeineApplet {
+        lid_inhibit_fd: Some(dummy_fd()),
+        inhibit_fd: Some(dummy_fd()),
+        active_choice: Some(CaffeineDuration::Indefinite),
+        ..Default::default()
+    };
+
+    app.reconcile_session(SharedSession::Off);
+
+    assert!(app.inhibit_fd.is_none());
+    assert!(
+        app.lid_inhibit_fd.is_some(),
+        "ending a session must not reopen the lid"
+    );
+}
+
+#[test]
+fn reconcile_lid_does_not_disturb_the_session() {
+    let deadline = Instant::now() + Duration::from_mins(30);
+    let mut app = CaffeineApplet {
+        settings: Settings {
+            dangerous_enable_closed_lid_control: true,
+            ..Settings::default()
+        },
+        lid_inhibit_fd: Some(dummy_fd()),
+        inhibit_fd: Some(dummy_fd()),
+        active_choice: Some(CaffeineDuration::Minutes(30)),
+        deadline: Some(deadline),
+        ..Default::default()
+    };
+
+    app.reconcile_lid(false);
+
+    assert!(app.lid_inhibit_fd.is_none());
+    assert!(app.inhibit_fd.is_some());
+    assert_eq!(app.active_choice, Some(CaffeineDuration::Minutes(30)));
+    assert_eq!(app.deadline, Some(deadline));
+}
+
+/// The switch is opt-in per instance. A peer that has it enabled must never be
+/// able to open a lid inhibitor on a machine whose own settings say no.
+#[test]
+fn reconcile_lid_is_inert_when_the_setting_is_off() {
+    let mut app = CaffeineApplet::default();
+    assert!(!app.settings.dangerous_enable_closed_lid_control);
+
+    app.reconcile_lid(true);
+
+    assert!(app.lid_inhibit_fd.is_none());
+    assert!(app.lid_inhibit_error.is_none());
+}
+
+/// The sharpest edge in the whole feature. A corrupt state file arrives as an
+/// `Err` carrying a *default* - shaped exactly like a healthy "session off".
+/// Acting on it would turn Caffeine off on every monitor at once.
+#[test]
+fn corrupt_shared_state_leaves_every_local_field_untouched() {
+    let deadline = Instant::now() + Duration::from_mins(30);
+    let mut app = CaffeineApplet {
+        settings: Settings {
+            dangerous_enable_closed_lid_control: true,
+            ..Settings::default()
+        },
+        adopted: true,
+        inhibit_fd: Some(dummy_fd()),
+        lid_inhibit_fd: Some(dummy_fd()),
+        active_choice: Some(CaffeineDuration::Minutes(30)),
+        deadline: Some(deadline),
+        ..Default::default()
+    };
+
+    dispatch(
+        &mut app,
+        Message::SharedUpdate(Err("state file is not valid RON".into())),
+    );
+
+    assert!(app.inhibit_fd.is_some());
+    assert!(app.lid_inhibit_fd.is_some());
+    assert_eq!(app.active_choice, Some(CaffeineDuration::Minutes(30)));
+    assert_eq!(app.deadline, Some(deadline));
+    assert!(
+        app.sync_error.is_some(),
+        "a corrupt file must still be reported"
+    );
+}
+
+/// The state file outlives the login session, so "active" on the very first
+/// update may just be yesterday's leftover. Only a live inhibitor proves
+/// otherwise. Every later update is trustworthy by construction: a change event
+/// means a peer wrote the file just now.
+#[test]
+fn should_adopt_truth_table() {
+    for (first, active, peer, expected) in [
+        (true, true, true, true),
+        (true, true, false, false),
+        (true, false, true, true),
+        (true, false, false, true),
+        (false, true, true, true),
+        (false, true, false, true),
+        (false, false, true, true),
+        (false, false, false, true),
+    ] {
+        assert_eq!(
+            should_adopt(first, active, peer),
+            expected,
+            "first={first} active={active} peer={peer}"
+        );
+    }
+}
+
+/// `config_state_subscription` is generic over a long bound list and its
+/// mismatch diagnostic is unreadable. Asserting it here fails on this line
+/// instead of inside the subscription.
+#[test]
+fn shared_state_satisfies_subscription_bounds() {
+    fn assert_bounds<
+        T: Clone + PartialEq + Send + Sync + 'static + cosmic::cosmic_config::CosmicConfigEntry,
+    >() {
+    }
+    assert_bounds::<SharedState>();
+}
+
+/// The premise every other decision rests on: each instance holding its own
+/// logind inhibitor is fine, because logind refcounts them. If this failed, the
+/// design would need leader election and a window during which the machine can
+/// actually suspend.
+#[test]
+#[ignore = "requires org.freedesktop.login1 on the system bus"]
+fn two_inhibit_fds_coexist_in_listinhibitors() {
+    fn ours() -> usize {
+        inhibitors()
+            .iter()
+            .filter(|(_, who, why, _, _, pid)| {
+                who == "Caffeine Applet"
+                    && why == "Caffeine session active"
+                    && *pid == std::process::id()
+            })
+            .count()
+    }
+
+    let _guard = INHIBITOR_TEST_LOCK.lock().unwrap();
+    let before = ours();
+    let first = acquire_inhibit().expect("first inhibitor");
+    let second = acquire_inhibit().expect("second inhibitor");
+    assert_eq!(ours(), before + 2, "logind must refcount, not replace");
+    drop(first);
+    drop(second);
+}
+
+/// The liveness oracle. `peer_holds` must be true exactly while some process
+/// still has the fd open, so a logout or a crash cannot leave a state file that
+/// makes every panel re-acquire at next login.
+///
+/// The lifetime half uses a `why` nothing else can be holding, because a
+/// developer running the installed applet *does* have a live Caffeine session -
+/// which is `peer_holds` answering correctly, but leaves nothing to observe.
+/// The coupling half then pins the part a unique string cannot: that the
+/// reason `acquire_inhibit` registers under is the one `peer_holds` looks for.
+#[test]
+#[ignore = "requires org.freedesktop.login1 on the system bus"]
+fn peer_holds_tracks_a_real_fd_lifetime() {
+    fn inhibit_because(why: &str) -> OwnedFd {
+        let conn = Connection::system().expect("system bus");
+        let reply: ZbusFd = conn
+            .call_method(
+                Some("org.freedesktop.login1"),
+                "/org/freedesktop/login1",
+                Some("org.freedesktop.login1.Manager"),
+                "Inhibit",
+                &("idle", INHIBITOR_WHO, why, "block"),
+            )
+            .expect("Inhibit")
+            .body()
+            .deserialize()
+            .expect("inhibit fd");
+        reply.into()
+    }
+
+    let _guard = INHIBITOR_TEST_LOCK.lock().unwrap();
+    let why = format!("Caffeine liveness probe {}", std::process::id());
+    assert!(!peer_holds(&why), "nothing should hold this reason yet");
+
+    let fd = inhibit_because(&why);
+    assert!(peer_holds(&why));
+    drop(fd);
+    let released = (0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        !peer_holds(&why)
+    });
+    assert!(released, "peer_holds stayed true after the fd was dropped");
+
+    // The real session's reason string, which `peer_holds` must recognise.
+    let fd = acquire_inhibit().expect("inhibitor");
+    assert!(peer_holds(SESSION_WHY));
+    drop(fd);
+}
+
+/// Shared state outlives the login session, so the file a fresh panel reads at
+/// login may describe a session nobody is holding any more. Adopting it would
+/// make Caffeine switch itself on - and for the lid, break the settings file's
+/// promise that the switch never activates on its own.
+///
+/// Needs a bus because the liveness probe *is* the thing under test; the pure
+/// half of the decision is `should_adopt_truth_table`.
+#[test]
+#[ignore = "requires org.freedesktop.login1 on the system bus"]
+fn a_stale_state_file_from_a_previous_login_is_not_adopted() {
+    let _guard = INHIBITOR_TEST_LOCK.lock().unwrap();
+    let test = crate::session::tests::TestState::new();
+    let mut app = CaffeineApplet {
+        settings: Settings {
+            dangerous_enable_closed_lid_control: true,
+            ..Settings::default()
+        },
+        state: Some(test.peer()),
+        ..Default::default()
+    };
+    assert!(!app.adopted, "this must be the first update");
+
+    // Asserted against the probe's answer rather than a hardcoded `false`: a
+    // developer running the installed applet genuinely *does* have a live
+    // session, and adopting it is then the right call. The invariant either way
+    // is that the first update follows logind, not the file. In practice
+    // nothing holds the lid reason, so that half is the stale case with teeth.
+    let session_live = peer_holds(SESSION_WHY);
+    let lid_live = peer_holds(LID_WHY);
+
+    dispatch(
+        &mut app,
+        Message::SharedUpdate(Ok(SharedState {
+            session: SharedSession::Indefinite,
+            lid: true,
+        })),
+    );
+
+    assert_eq!(
+        app.is_active(),
+        session_live,
+        "the first update must believe logind, not the state file"
+    );
+    assert_eq!(app.active_choice.is_some(), session_live);
+    assert_eq!(
+        app.lid_inhibit_fd.is_some(),
+        lid_live,
+        "the lid switch must never activate on its own"
+    );
+
+    // A *later* update is trustworthy: a change event means a peer wrote it.
+    dispatch(
+        &mut app,
+        Message::SharedUpdate(Ok(SharedState {
+            session: SharedSession::Indefinite,
+            lid: false,
+        })),
+    );
+    assert!(app.is_active());
+    assert_eq!(app.active_choice, Some(CaffeineDuration::Indefinite));
+    app.disable();
+}
+
+/// cosmic-idle keys screensaver inhibits by unique bus name, so N instances
+/// hold N independent inhibits and one releasing does not unblank the screen
+/// for the others.
+#[test]
+#[ignore = "requires a session-bus org.freedesktop.ScreenSaver (cosmic-idle)"]
+fn two_screensaver_inhibits_coexist() {
+    let first = acquire_screensaver_inhibit().expect("first screensaver inhibit");
+    let second = acquire_screensaver_inhibit().expect("second screensaver inhibit");
+    assert_ne!(
+        first.conn.unique_name(),
+        second.conn.unique_name(),
+        "each inhibit must own its own bus name"
+    );
+    drop(first);
+    // The survivor must still be able to talk to the service on the same path.
+    assert!(acquire_screensaver_inhibit().is_ok());
+    drop(second);
 }

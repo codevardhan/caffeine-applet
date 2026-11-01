@@ -41,3 +41,4 @@ error-load-settings = Could not load settings: { $error }. Check the settings fi
 error-start-session = Could not start a Caffeine session: { $error }
 error-screensaver = Session started, but the screen may still blank: { $error }
 error-lid-control = Could not enable closed-lid mode: { $error }
+error-sync = This session may not reach your other panels: { $error }
