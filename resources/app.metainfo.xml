@@ -30,8 +30,13 @@
       starts, are configurable through a self-documenting settings file.
     </p>
     <p>
+      With more than one monitor there is one panel per screen but only one session.
+      Starting or ending it anywhere is reflected everywhere, and the system stays awake
+      even if the monitor you started it from is unplugged.
+    </p>
+    <p>
       An optional, opt-in switch keeps the system awake with the laptop lid closed. It is
-      hidden by default, never activates on its own, and resets to off on every launch.
+      hidden by default, never activates on its own, and resets to off at every login.
     </p>
     <p>
       Uses the logind D-Bus Inhibit interface directly. The lock is file-descriptor based,

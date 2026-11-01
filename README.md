@@ -7,7 +7,8 @@ Uses the logind D-Bus `Inhibit` interface directly — no child processes, no PI
 ## Features
 
 - **Left-click toggle**: Left-click the panel icon to start the configured default idle/sleep session, or end the current session. The default is indefinite. The closed-lid switch is independent.
-- **Optional closed-lid control**: Opt in through the settings file to reveal a **Keep awake with lid closed** switch. It starts off on each launch and is independent of timed sessions. Acquisition errors appear in the popup.
+- **Optional closed-lid control**: Opt in through the settings file to reveal a **Keep awake with lid closed** switch. It starts off at every login and is independent of timed sessions. Acquisition errors appear in the popup.
+- **Multi-monitor**: One panel per monitor, one session. Toggling on any panel is reflected on all of them, and the session survives a monitor being unplugged.
 - **Timed sessions**: Right-click to select a duration or run indefinitely. The selected row is highlighted and shows a live countdown, for example **15 minutes — 13 min left**. Duration presets are configurable.
 - **Status icon**: The panel icon reflects the current state, a steaming cup when active and an empty cup when idle.
 - **Auto-expiry**: Timed sessions release the inhibit lock on their own when time's up — no need to remember to turn it off.
@@ -125,9 +126,10 @@ session with left-click.
 `dangerous_enable_closed_lid_control` gates availability, not activation.
 It defaults to `false`, hiding the lid switch. Setting it to `true` reveals the
 switch but never starts a lid inhibitor automatically. The switch is a session
-control and is not saved; every applet launch starts it off. Setting the config
-flag back to `false` releases any active lid inhibitor on the next settings
-reload. Opt in deliberately for your hardware and cooling setup.
+control and is not saved; every login starts it off, and with several monitors
+all panels share the one switch. Setting the config flag back to `false`
+releases any active lid inhibitor on the next settings reload. Opt in
+deliberately for your hardware and cooling setup.
 
 ## How a session keeps the system awake
 

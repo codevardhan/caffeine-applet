@@ -24,7 +24,8 @@
     //   false = hide the closed-lid switch (the default).
     //   true  = reveal "Keep awake with lid closed" in the popup.
     // This flag NEVER activates stay-awake mode by itself. The revealed switch
-    // starts off on every applet launch and must be enabled manually each time.
+    // starts off at every login and must be enabled manually once per login
+    // session; with several monitors, all panels share the one switch.
     // Setting this flag back to false releases any active lid inhibitor when
     // settings reload. While switched on, lid mode blocks sleep even after a
     // timer ends; turn it off when done. It does not keep the display on.
