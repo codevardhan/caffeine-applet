@@ -158,9 +158,21 @@ pub struct SessionStore {
 }
 
 impl SessionStore {
-    /// The state root, not the config root. Under Flatpak both resolve to the
-    /// same per-app bind mount in every instance, which is why this needs no
-    /// manifest change and why inotify propagates between instances.
+    /// The state root, not the config root.
+    ///
+    /// Under Flatpak this is a *host* path, and the manifest has to say so.
+    /// libcosmic's `get_state_dir` sees `FLATPAK_ID`, looks for
+    /// `HOST_XDG_STATE_HOME` - which flatpak does not set - and falls back to
+    /// `$HOME/.local/state`, deliberately bypassing the sandbox's own
+    /// `XDG_STATE_HOME`. Ungranted, that path is a tmpfs private to each
+    /// sandbox instance, and the failure is **silent**: `create_dir_all`
+    /// succeeds on tmpfs, so this returns `Ok`, nothing surfaces an error, and
+    /// every panel quietly runs a session of its own.
+    ///
+    /// `finish-args` therefore carries `~/.local/state/cosmic:create`. `:create`
+    /// rather than `:rw` because flatpak ignores a `:rw` grant for a directory
+    /// the host does not have yet, which puts a fresh install straight back on
+    /// the tmpfs. Pinned by a test in `tests/unit/session.rs`.
     pub fn new(id: &str) -> Result<Self, String> {
         Config::new_state(id, SharedState::VERSION)
             .map(|config| Self { config })

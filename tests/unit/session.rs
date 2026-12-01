@@ -340,3 +340,93 @@ fn starting_now_and_remaining_until_agree_and_saturate() {
     // u32::MAX minutes overflows u64 seconds only if nothing clamps; must not panic.
     assert!(SharedSession::starting_now(Some(u32::MAX)).is_active());
 }
+
+/// Where `Config::new_state` actually lands under Flatpak, relative to `$HOME`.
+///
+/// Not the sandbox's `XDG_STATE_HOME`: libcosmic's `get_state_dir` sees
+/// `FLATPAK_ID`, looks for `HOST_XDG_STATE_HOME` (which flatpak does not set)
+/// and then falls back to `$HOME/.local/state`, deliberately bypassing
+/// `dirs::state_dir()`. The state root is therefore a *host* path, and the
+/// sandbox only reaches it if the manifest says so.
+const FLATPAK_STATE_ROOT: &str = ".local/state/cosmic";
+
+/// Every `--filesystem=` value in the Flatpak manifest.
+///
+/// Splitting on quotes rather than parsing JSON: the grants are string literals
+/// in a hand-maintained array, and one test does not justify a `serde_json`
+/// dev-dependency.
+fn filesystem_grants(manifest: &str) -> Vec<&str> {
+    manifest
+        .split('"')
+        .filter_map(|token| token.strip_prefix("--filesystem="))
+        .collect()
+}
+
+/// A grant's path and its modifier. Flatpak defaults to `rw` when none is given.
+fn split_grant(grant: &str) -> (&str, &str) {
+    match grant.rsplit_once(':') {
+        Some((path, modifier @ ("ro" | "rw" | "create"))) => (path, modifier),
+        _ => (grant, "rw"),
+    }
+}
+
+/// Whether a grant's path contains the state root, i.e. is it or an ancestor.
+fn covers_state_root(path: &str) -> bool {
+    let Some(relative) = path.strip_prefix("~/") else {
+        return false;
+    };
+    let relative = relative.trim_end_matches('/');
+    FLATPAK_STATE_ROOT == relative || FLATPAK_STATE_ROOT.starts_with(&format!("{relative}/"))
+}
+
+/// The Flatpak build must be able to reach the shared state root on the host.
+///
+/// This is the one invariant in this module that no amount of in-process testing
+/// can reach, and getting it wrong fails *silently*. Without a grant, `~/.local`
+/// inside the sandbox is an unmounted tmpfs; `create_dir_all` succeeds there, so
+/// `SessionStore::new` returns `Ok`, no `sync_error` is ever shown, and every
+/// panel reads and writes its own private copy of the session. That shipped in
+/// 0.1.3: the user sees three applets with three unrelated states and no hint as
+/// to why.
+///
+/// `:create` and not `:rw` on purpose. Flatpak silently no-ops a `:rw` grant for
+/// a directory that does not exist on the host yet, which drops straight back to
+/// the tmpfs on any machine where no native COSMIC app has written state. Only
+/// `:create` makes the directory and mounts it for real.
+///
+/// `--filesystem=xdg-state/...` is not an option: it is not a valid location,
+/// which is the trap that makes this worth pinning down in a test.
+#[test]
+fn the_flatpak_manifest_grants_the_shared_state_root() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/com.github.codevardhan.caffeine-applet.json"
+    );
+    let manifest = std::fs::read_to_string(path).expect("the Flatpak manifest should be readable");
+    let grants = filesystem_grants(&manifest);
+    assert!(
+        !grants.is_empty(),
+        "no --filesystem grants found in {path}; has the manifest format changed?"
+    );
+
+    let covering: Vec<_> = grants
+        .iter()
+        .map(|grant| split_grant(grant))
+        .filter(|(path, _)| covers_state_root(path))
+        .collect();
+
+    let (_, modifier) = covering.first().unwrap_or_else(|| {
+        panic!(
+            "the Flatpak manifest grants {grants:?}, none of which reaches ~/{FLATPAK_STATE_ROOT}. \
+             Without it that path is a per-instance tmpfs inside the sandbox, the write succeeds, \
+             nothing reports an error, and every panel runs an unsynced session of its own. \
+             Add \"--filesystem=~/{FLATPAK_STATE_ROOT}:create\" to finish-args."
+        )
+    });
+    assert_eq!(
+        *modifier, "create",
+        "the grant covering ~/{FLATPAK_STATE_ROOT} is :{modifier}, which flatpak silently ignores \
+         when the host directory does not exist yet - leaving a fresh install back on the tmpfs. \
+         It has to be :create."
+    );
+}
