@@ -85,6 +85,17 @@
 
 
   <releases>
+    <release version="0.1.4" date="2026-12-01">
+      <description>
+        <p>Every panel now shares one Caffeine session.</p>
+        <ul>
+          <li>Fixed each monitor having its own unrelated session: turning Caffeine on from one panel left the others showing off, because COSMIC runs a separate applet process per monitor and nothing was shared between them.</li>
+          <li>Toggling, picking a duration and ending a session on any panel is now reflected on all of them, countdown included.</li>
+          <li>The session survives unplugging the monitor it was started from.</li>
+          <li>The closed-lid switch, when enabled, is likewise shared by every panel instead of being set one panel at a time.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.3" date="2026-10-28">
       <description>
         <p>Sessions now keep the screen on, and the Flatpak build follows your COSMIC theme.</p>
