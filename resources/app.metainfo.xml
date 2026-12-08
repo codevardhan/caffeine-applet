@@ -15,6 +15,9 @@
   <url type="help">https://github.com/codevardhan/caffeine-applet#readme</url>
   <url type="vcs-browser">https://github.com/codevardhan/caffeine-applet</url>
 
+  <!-- Picks colorful icon over monochromatic one for stores -->
+  <icon type="stock">com.github.codevardhan.caffeine-applet</icon>
+
   <name>Caffeine Applet</name>
   <summary>Keep your system awake on demand</summary>
   <description>
