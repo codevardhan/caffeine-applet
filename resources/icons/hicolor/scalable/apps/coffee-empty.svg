@@ -3,16 +3,18 @@
     <g id="applet-coffee-inactive" stroke="#232323" stroke-width="1.5" fill="none"
         stroke-linejoin="round">
         <!-- Cup body, hollow. The path is the stroke centerline, inset 0.75 (half
-             the stroke width) from the outer edge so the painted boundary lands on
-             x 2..11, y 6..14 - identical to the solid "on" cup. -->
-        <path d="M 2.75 6.75 L 10.25 6.75 L 10.25 12
-                 A 1.25 1.25 0 0 1 9 13.25
-                 L 4 13.25
-                 A 1.25 1.25 0 0 1 2.75 12 Z" />
+             the stroke width) from the outer edge, shifted up 1 unit from the
+             original x 2..11, y 6..14: with no steam above it to balance the
+             glyph, the idle icon otherwise reads as sitting low against the
+             panel's other icons. The "on" icon carries the same shift, so
+             toggling no longer moves the cup. -->
+        <path d="M 2.75 5.75 L 10.25 5.75 L 10.25 11
+                 A 1.25 1.25 0 0 1 9 12.25
+                 L 4 12.25
+                 A 1.25 1.25 0 0 1 2.75 11 Z" />
 
-        <!-- Handle. Geometry is shared verbatim with the "on" icon so the icon does
-             not appear to shift when a session is toggled. -->
-        <path d="M 10.25 8 A 2 2 0 1 1 10.25 11.5" />
+        <!-- Handle. Same shift as the cup; see above. -->
+        <path d="M 10.25 7 A 2 2 0 1 1 10.25 10.5" />
 
         <!-- No steam: an idle cup. -->
     </g>

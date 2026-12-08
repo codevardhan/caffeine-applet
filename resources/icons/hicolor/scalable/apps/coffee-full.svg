@@ -7,22 +7,24 @@
              which came out at 0.84px and antialiased away into a smudge.
              Two strokes, not three: at 1.5 wide with a 3.5 pitch the gap is 2
              units, which still resolves at 16px. Three would pitch at 2.5 and
-             blur into a single blob at the smallest panel size. -->
+             blur into a single blob at the smallest panel size.
+             Shifted up 1 unit along with the cup below; see that comment. -->
         <g stroke="#232323" stroke-width="1.5" fill="none" stroke-linecap="round">
-            <path d="M 4.35 4.5 L 5.15 2.1" />
-            <path d="M 7.85 4.5 L 8.65 2.1" />
+            <path d="M 4.35 3.5 L 5.15 1.1" />
+            <path d="M 7.85 3.5 L 8.65 1.1" />
         </g>
 
-        <!-- Cup body, solid. Outer edge x 2..11, y 6..14, matching the outer edge
-             the "off" icon's stroke paints, so the two read as the same object. -->
-        <path d="M 2 6 L 11 6 L 11 12
-                 A 2 2 0 0 1 9 14
-                 L 4 14
-                 A 2 2 0 0 1 2 12 Z"
+        <!-- Cup body, solid. Shifted up 1 unit from the original x 2..11, y 6..14
+             to match the "off" icon's shift, so toggling no longer moves the cup -
+             both states now share the same geometry, just hollow vs. solid. -->
+        <path d="M 2 5 L 11 5 L 11 11
+                 A 2 2 0 0 1 9 13
+                 L 4 13
+                 A 2 2 0 0 1 2 11 Z"
             fill="#232323" />
 
         <!-- Handle. Identical geometry to the "off" icon. -->
-        <path d="M 10.25 8 A 2 2 0 1 1 10.25 11.5"
+        <path d="M 10.25 7 A 2 2 0 1 1 10.25 10.5"
             fill="none" stroke="#232323" stroke-width="1.5" />
     </g>
 </svg>
