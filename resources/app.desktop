@@ -1,5 +1,6 @@
 [Desktop Entry]
 Name=Caffeine Applet
+Comment=Keep your system awake on demand
 Type=Application
 Exec=caffeine-applet
 Terminal=false
