@@ -1,4 +1,5 @@
 mod config;
+mod flatpak_desktop;
 mod i18n;
 mod session;
 mod window;
@@ -11,6 +12,10 @@ fn main() -> cosmic::iced::Result {
 
     // Enable localizations to be applied.
     i18n::init(&requested_languages);
+
+    // Best-effort: a failure here means COSMIC Settings may not list the
+    // applet, not that it cannot run. See `flatpak_desktop` for why.
+    let _ = flatpak_desktop::ensure_desktop_entry();
 
     cosmic::applet::run::<CaffeineApplet>(())?;
 
