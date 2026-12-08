@@ -85,6 +85,14 @@
 
 
   <releases>
+    <release version="0.1.5" date="2026-12-08">
+      <description>
+        <p>Fixed the Flatpak build not appearing in COSMIC Settings after install.</p>
+        <ul>
+          <li>Flatpak strips the desktop entry keys COSMIC uses to discover panel applets, so the applet installed but never showed up under Settings &gt; Desktop &gt; Panel &gt; Configure panel applets. The applet now restores them itself at launch.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.4" date="2026-12-01">
       <description>
         <p>Every panel now shares one Caffeine session.</p>

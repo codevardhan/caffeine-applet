@@ -1,6 +1,6 @@
 [package]
 name = "caffeine-applet"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 # Set by libcosmic 1.0, the highest floor in the tree; our own code only needs
 # 1.87. Declared so an older rustc fails with one clear line instead of a wall
