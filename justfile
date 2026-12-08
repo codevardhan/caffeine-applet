@@ -204,6 +204,19 @@ install:
       esac
     done
 
+    # Refresh the icon theme cache, if this system keeps one. A raw file copy
+    # like the above doesn't touch it, so without this the new icon silently
+    # doesn't show up anywhere that reads the cache instead of scanning the
+    # directory (e.g. cosmic-settings' applet picker), even though the files
+    # are in place. Distro packages normally get this for free from a
+    # post-install hook; invoked directly like this, `just install` has to do
+    # it itself. Guarded because not every OS ships gtk-update-icon-cache.
+    if command -v gtk-update-icon-cache >/dev/null; then
+      gtk-update-icon-cache -q {{icons-dst}}
+    fi
+
+    echo "Caffeine Applet installed and ready to keep the lights on."
+
 # Uninstalls installed files
 uninstall:
     #!/usr/bin/env bash
@@ -214,6 +227,13 @@ uninstall:
       {{app-icons-dst-dir}}/{{appid}}.On.svg \
       {{app-icons-dst-dir}}/{{appid}}.Off.svg \
       {{app-icons-dst-dir}}/{{appid}}-*.svg
+
+    # Same reasoning as install: keep the cache from going stale the other way.
+    if command -v gtk-update-icon-cache >/dev/null; then
+      gtk-update-icon-cache -q {{icons-dst}}
+    fi
+
+    echo "Caffeine Applet removed. Hope you got enough done."
 
 
 # Vendor dependencies locally
