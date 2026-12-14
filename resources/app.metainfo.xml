@@ -88,6 +88,16 @@
 
 
   <releases>
+    <release version="0.1.6" date="2026-12-14">
+      <description>
+        <p>Fixed the Flatpak build not appearing in the panel after 0.1.5.</p>
+        <ul>
+          <li>Fixed the applet either never appearing in the panel or opening as a floating window on the desktop, a regression from the 0.1.5 fix for COSMIC Settings. Showing up in Settings and attaching to the panel now both work at once.</li>
+          <li>Fixed a stray applet window outliving the panel that started it, which had to be closed by hand after the panel restarted.</li>
+          <li>Restored the one-line description shown beside the applet's name when adding it from Settings, which the Flatpak build had been missing.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.5" date="2026-12-08">
       <description>
         <p>Fixed the Flatpak build not appearing in COSMIC Settings after install.</p>
