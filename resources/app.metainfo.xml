@@ -92,9 +92,9 @@
       <description>
         <p>Fixed the Flatpak build not appearing in the panel after 0.1.5.</p>
         <ul>
-          <li>Fixed the applet either never appearing in the panel or opening as a floating window on the desktop, a regression from the 0.1.5 fix for COSMIC Settings. Showing up in Settings and attaching to the panel now both work at once.</li>
-          <li>Fixed a stray applet window outliving the panel that started it, which had to be closed by hand after the panel restarted.</li>
-          <li>Restored the one-line description shown beside the applet's name when adding it from Settings, which the Flatpak build had been missing.</li>
+          <li>Fixed the applet either never appearing in the panel, or opening as a floating window on the desktop, after installing 0.1.5. That version wrote a copy of the applet's desktop file into your home folder to work around a Flatpak bug, and the copy stopped the applet attaching to the panel.</li>
+          <li>The copy is gone, and this version deletes the one 0.1.5 left behind, so there is nothing to clean up by hand.</li>
+          <li>The Flatpak bug it worked around is back for now: until Flatpak ships its fix, the Flatpak build is not listed under Settings &gt; Desktop &gt; Panel &gt; Configure panel applets. That belongs upstream and is tracked as flatpak/flatpak#6936.</li>
         </ul>
       </description>
     </release>
