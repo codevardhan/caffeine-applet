@@ -1,4 +1,5 @@
 mod config;
+mod flatpak_desktop;
 mod i18n;
 mod session;
 mod window;
@@ -11,6 +12,10 @@ fn main() -> cosmic::iced::Result {
 
     // Enable localizations to be applied.
     i18n::init(&requested_languages);
+
+    // Best-effort: failing to clean up 0.1.5's leftover desktop entry is not a
+    // reason to refuse to start. See `flatpak_desktop` for what it removes.
+    let _ = flatpak_desktop::remove_stale_desktop_entry();
 
     cosmic::applet::run::<CaffeineApplet>(())?;
 
