@@ -22,6 +22,7 @@ const FILE_NAME: &str = "com.github.codevardhan.caffeine-applet.desktop";
 const DESKTOP_ENTRY: &str = "\
 [Desktop Entry]
 Name=Caffeine Applet
+Comment=Keep your system awake on demand
 Type=Application
 Exec=flatpak run com.github.codevardhan.caffeine-applet
 Terminal=false

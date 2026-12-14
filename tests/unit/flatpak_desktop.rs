@@ -1,5 +1,65 @@
 use super::*;
 
+use std::collections::BTreeMap;
+
+/// Parses the `[Desktop Entry]` group into key/value pairs. Enough of the
+/// desktop entry spec for these tests: the files involved are hand-written,
+/// single-group, and carry no comments or localised keys.
+fn parse_entry(contents: &str) -> BTreeMap<&str, &str> {
+    contents
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with('['))
+        .filter_map(|line| line.split_once('='))
+        .collect()
+}
+
+fn packaged_entry() -> String {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/resources/app.desktop");
+    std::fs::read_to_string(path).expect("the packaged desktop entry should be readable")
+}
+
+fn written_entry() -> String {
+    let root = tempfile::tempdir().expect("should be able to create a tempdir");
+    let dir = root.path().join("applications");
+    write_entry(&dir).expect("write_entry should succeed when the parent is writable");
+    std::fs::read_to_string(dir.join(FILE_NAME)).expect("the desktop entry should be readable")
+}
+
+/// The copy exists only because Flatpak strips keys from the export, so it has
+/// to say everything `resources/app.desktop` says. `Exec` is the one exception:
+/// the packaged entry runs the bare binary, the copy has to go through
+/// `flatpak run` because it bypasses the exporter that would rewrite it.
+///
+/// Without this test the two drift silently. `Comment=` was added to the
+/// packaged entry in `9b94aae` for the applet picker's subtitle and never
+/// reached the copy, so Flatpak users lost the subtitle that native users got.
+#[test]
+fn the_written_copy_says_everything_the_packaged_entry_says() {
+    let packaged = packaged_entry();
+    let packaged = parse_entry(&packaged);
+    let written = written_entry();
+    let written = parse_entry(&written);
+
+    assert!(
+        packaged.len() > 1,
+        "parsed {packaged:?} out of resources/app.desktop; has the file format changed?"
+    );
+
+    let missing: Vec<_> = packaged
+        .iter()
+        .filter(|(key, _)| **key != "Exec")
+        .filter(|(key, value)| written.get(*key) != Some(value))
+        .collect();
+
+    assert!(
+        missing.is_empty(),
+        "the copy written to ~/.local/share/applications has drifted from \
+         resources/app.desktop. Missing or differing: {missing:?}. Update \
+         DESKTOP_ENTRY in src/flatpak_desktop.rs to match."
+    );
+}
+
 /// Every key COSMIC's panel/settings read off an applet's desktop entry, per
 /// `cosmic-panel-bin/src/space/applets.rs` and
 /// `cosmic-settings/src/pages/desktop/panel/applets_inner.rs` upstream. If
