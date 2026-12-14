@@ -105,16 +105,89 @@ fn write_entry_writes_every_cosmic_key_flatpak_strips() {
 /// `Exec` for a sandboxed app, and the bare binary name is not on `$PATH`.
 #[test]
 fn write_entry_exec_line_runs_through_flatpak() {
-    let root = tempfile::tempdir().expect("should be able to create a tempdir");
-    let dir = root.path().join("applications");
+    let contents = written_entry();
+    let exec = parse_entry(&contents)
+        .get("Exec")
+        .copied()
+        .expect("the entry should have an Exec line");
 
-    write_entry(&dir).expect("write_entry should succeed when the parent is writable");
-
-    let contents =
-        std::fs::read_to_string(dir.join(FILE_NAME)).expect("the desktop entry should be readable");
     assert!(
-        contents.contains("Exec=flatpak run com.github.codevardhan.caffeine-applet"),
-        "wrote {contents:?}, expected an Exec line invoking `flatpak run`"
+        exec.starts_with("flatpak run "),
+        "wrote Exec={exec:?}, expected it to invoke `flatpak run`"
+    );
+    assert!(
+        exec.ends_with(" com.github.codevardhan.caffeine-applet"),
+        "wrote Exec={exec:?}, expected the app id last so `flatpak run` flags \
+         stay in front of it"
+    );
+}
+
+/// cosmic-panel decides whether an applet is a Flatpak by looking at the
+/// *path* of the desktop entry it resolved (`PathSource::guess_from`, which
+/// only counts paths containing `/flatpak/`). This copy deliberately lives in
+/// `~/.local/share/applications` so it wins XDG precedence over the stripped
+/// export, which means the panel reads it and concludes the applet is native.
+/// It then spawns `flatpak run` *without* `--socket=inherit-wayland-socket`.
+///
+/// Measured on Flatpak 1.18.6: a plain `flatpak run` strips `WAYLAND_SOCKET`
+/// from the environment and closes the fd behind it, so the applet can never
+/// reach the panel's embedded compositor. It either dies in the panel's retry
+/// loop, or - because `X-HostWaylandDisplay=true` still forwards
+/// `WAYLAND_DISPLAY` - falls back to the host compositor and appears as a
+/// floating window on the desktop instead of in the panel.
+///
+/// Passing the flag ourselves makes the copy survive that native branch: the
+/// same flag works from the command line as from the panel's own invocation.
+/// See <https://github.com/codevardhan/caffeine-applet/issues/25> and the
+/// panel-side fix at <https://github.com/pop-os/cosmic-panel/issues/694>.
+#[test]
+fn write_entry_exec_line_inherits_the_panels_wayland_socket() {
+    let contents = written_entry();
+    let exec = parse_entry(&contents)
+        .get("Exec")
+        .copied()
+        .expect("the entry should have an Exec line");
+
+    assert!(
+        exec.contains("--socket=inherit-wayland-socket"),
+        "wrote Exec={exec:?}. Without --socket=inherit-wayland-socket, Flatpak \
+         strips WAYLAND_SOCKET and the applet cannot attach to the panel."
+    );
+}
+
+/// The same native branch also skips `--die-with-parent`. A sandboxed applet
+/// spawned without it is reparented to the user's systemd when the panel goes
+/// away, so a stray instance outlives a panel restart and has to be killed by
+/// hand - on top of the fresh instance the restarted panel spawns.
+#[test]
+fn write_entry_exec_line_dies_with_the_panel() {
+    let contents = written_entry();
+    let exec = parse_entry(&contents)
+        .get("Exec")
+        .copied()
+        .expect("the entry should have an Exec line");
+
+    assert!(
+        exec.contains("--die-with-parent"),
+        "wrote Exec={exec:?}. Without --die-with-parent, an applet instance \
+         survives the panel that spawned it."
+    );
+}
+
+/// Flatpak's exporter adds `X-Flatpak` to the entry it writes, and it is one
+/// of the few `X-` keys on its allowlist, so it is also the key a fixed panel
+/// would use to recognise a sandboxed applet by content rather than by path.
+/// Carrying it costs nothing today and makes this copy work unchanged once
+/// pop-os/cosmic-panel#694 lands.
+#[test]
+fn write_entry_marks_the_copy_as_a_flatpak() {
+    let contents = written_entry();
+
+    assert_eq!(
+        parse_entry(&contents).get("X-Flatpak").copied(),
+        Some("com.github.codevardhan.caffeine-applet"),
+        "wrote {contents:?}, expected X-Flatpak so a path-independent panel \
+         can still tell this entry is sandboxed"
     );
 }
 
